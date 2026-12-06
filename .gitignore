@@ -10,4 +10,7 @@ dist/
 *~
 .claude/
 
+__pycache__/
+*.pyc
+
 keyFinder/

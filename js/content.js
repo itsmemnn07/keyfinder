@@ -9,6 +9,7 @@
   const ContextEngine = typeof KeyFinderContext !== "undefined" ? KeyFinderContext : null;
   const RiskEngine = typeof KeyFinderRisk !== "undefined" ? KeyFinderRisk : null;
   const ReconEngine = typeof KeyFinderRecon !== "undefined" ? KeyFinderRecon : null;
+  const MLFeatures = typeof KeyFinderMLFeatures !== "undefined" ? KeyFinderMLFeatures : null;
   const reconSourceMaps = [];
   const reconEndpoints = new Set();
 
@@ -79,8 +80,20 @@
     if (seen.has(key)) return;
     seen.add(key);
 
-    const { contextMeta, entropyTarget, ...cleanData } = data;
-    const entropyValue = shannonEntropy(entropyTarget || cleanData.match || "");
+    const {
+      contextMeta,
+      entropyTarget,
+      detectionMethod,
+      originalMatch,
+      isDynamicallyInjected,
+      scriptOrigin,
+      ...cleanData
+    } = data;
+
+    const candidate = originalMatch != null
+      ? String(originalMatch)
+      : String(entropyTarget != null ? entropyTarget : (cleanData.match || ""));
+    const entropyValue = shannonEntropy(candidate);
 
     let finalFinding = {
       ...cleanData,
@@ -90,9 +103,10 @@
       timestamp: Date.now(),
     };
 
+    let ctx = null;
     if (ContextEngine) {
-      const ctx = ContextEngine.analyzeContext({
-        match: entropyTarget || cleanData.match,
+      ctx = ContextEngine.analyzeContext({
+        match: candidate,
         url: resolvedUrl,
         pageUrl,
         type: cleanData.type,
@@ -115,6 +129,21 @@
       }
     }
 
+    if (MLFeatures) {
+      const mlEnvelope = MLFeatures.buildFeatures({
+        finding: finalFinding,
+        context: ctx,
+        entropy: entropyValue,
+        originalMatch: candidate,
+        detectionMethod: detectionMethod || "unknown",
+        scriptOrigin: scriptOrigin || null,
+        isDynamicallyInjected: typeof isDynamicallyInjected === "boolean" ? isDynamicallyInjected : false,
+        occurrenceCount: 1,
+      });
+      finalFinding.featureSchemaVersion = mlEnvelope.featureSchemaVersion;
+      finalFinding.mlFeatures = mlEnvelope.features;
+    }
+
     try {
       chrome.runtime.sendMessage({
         type: "finding",
@@ -123,8 +152,9 @@
     } catch {}
   }
 
-  function scanText(text, sourceUrl, sourceType) {
+  function scanText(text, sourceUrl, sourceType, options = {}) {
     if (!text || text.length < 10) return;
+    const isDynamicallyInjected = Boolean(options.isDynamicallyInjected);
 
     if (ReconEngine && (sourceType === "inline-script" || sourceType === "external-script" || sourceType === "fetch-response" || sourceType === "xhr-response")) {
       for (const ref of ReconEngine.extractSourceMapRefs(text, sourceUrl)) {
@@ -148,6 +178,9 @@
           url: sourceUrl,
           match: matched.substring(0, 200),
           entropyTarget: matched,
+          originalMatch: matched,
+          detectionMethod: "regex",
+          isDynamicallyInjected,
           type: sourceType,
           patternName: pattern.name,
           severity: pattern.severity,
@@ -181,6 +214,9 @@
           url: sourceUrl,
           match: val.substring(0, 200),
           entropyTarget: val,
+          originalMatch: val,
+          detectionMethod: "keyword",
+          isDynamicallyInjected,
           type: sourceType,
           patternName: `Keyword: ${kw}`,
           severity: "medium",
@@ -192,12 +228,15 @@
     }
   }
 
-  function scanScriptUrl(src) {
+  function scanScriptUrl(src, isDynamicallyInjected = false) {
     if (!src) return;
     for (const kw of keywords) {
       if (src.toLowerCase().includes(kw)) {
         report({
           url: src, match: src, type: "script-src",
+          originalMatch: src,
+          detectionMethod: "URL",
+          isDynamicallyInjected,
           patternName: `Script URL contains: ${kw}`,
           severity: "medium", confidence: "medium", provider: "URL Scan",
         });
@@ -209,6 +248,9 @@
         if (value.length >= 16 && isHighEntropy(value)) {
           report({
             url: src, match: `${param}=${value.substring(0, 100)}`,
+            originalMatch: value,
+            detectionMethod: "URL",
+            isDynamicallyInjected,
             type: "url-param", patternName: "High-Entropy URL Parameter",
             severity: "medium", confidence: "medium", provider: "URL Scan",
           });
@@ -217,7 +259,7 @@
     } catch {}
   }
 
-  async function scanExternalScriptContent(src) {
+  async function scanExternalScriptContent(src, isDynamicallyInjected = false) {
     try {
       const resolved = new URL(src, pageUrl).href;
       if (fetchedScripts.has(resolved)) return;
@@ -226,28 +268,28 @@
       const resp = await fetch(resolved, { credentials: "omit" });
       if (!resp.ok) return;
       const text = await resp.text();
-      scanText(text, resolved, "external-script");
+      scanText(text, resolved, "external-script", { isDynamicallyInjected });
     } catch {}
   }
 
   function scanScriptSrcUrls() {
     const scripts = document.querySelectorAll("script[src]");
     for (const script of scripts) {
-      scanScriptUrl(script.src);
+      scanScriptUrl(script.src, false);
     }
   }
 
   function scanInlineScripts() {
     const scripts = document.querySelectorAll("script:not([src])");
     for (const script of scripts) {
-      scanText(script.textContent, pageUrl, "inline-script");
+      scanText(script.textContent, pageUrl, "inline-script", { isDynamicallyInjected: false });
     }
   }
 
   async function scanExternalScripts() {
     const scripts = document.querySelectorAll("script[src]");
     for (const script of scripts) {
-      await scanExternalScriptContent(script.src);
+      await scanExternalScriptContent(script.src, false);
     }
   }
 
@@ -262,16 +304,19 @@
         report({
           url: pageUrl, match: `meta[${name}]=${content.substring(0, 100)}`,
           entropyTarget: content,
+          originalMatch: content,
+          detectionMethod: "DOM",
+          isDynamicallyInjected: false,
           type: "meta-tag", patternName: "Sensitive Meta Tag",
           severity: "high", confidence: "high", provider: "DOM Scan",
           contextMeta: { keyName: name, snippet: `<meta name="${name}" content="[MATCH]">` },
         });
       }
-      scanText(`${name}=${content}`, pageUrl, "meta-tag");
+      scanText(`${name}=${content}`, pageUrl, "meta-tag", { isDynamicallyInjected: false });
     }
   }
 
-  function scanHiddenInputElement(input) {
+  function scanHiddenInputElement(input, isDynamicallyInjected = false) {
     const name = (input.name || input.id || "").toLowerCase();
     const value = input.value;
     if (!value || value.length < 8) return;
@@ -283,6 +328,9 @@
       report({
         url: pageUrl, match: `${name}=${value.substring(0, 100)}`,
         entropyTarget: value,
+        originalMatch: value,
+        detectionMethod: "DOM",
+        isDynamicallyInjected,
         type: "hidden-input", patternName: "Hidden Form Field",
         severity: isHighEntropy(value) ? "high" : "medium",
         confidence: SENSITIVE_INPUT_NAMES.some((s) => name.includes(s)) ? "high" : "medium",
@@ -295,11 +343,11 @@
   function scanHiddenInputs() {
     const inputs = document.querySelectorAll('input[type="hidden"]');
     for (const input of inputs) {
-      scanHiddenInputElement(input);
+      scanHiddenInputElement(input, false);
     }
   }
 
-  function scanElementDataAttributes(el) {
+  function scanElementDataAttributes(el, isDynamicallyInjected = false) {
     if (!el.attributes) return;
     for (const attr of el.attributes) {
       if (!/^data-.*(?:key|token|secret|auth|api|credential|password)/i.test(attr.name)) continue;
@@ -309,6 +357,9 @@
       report({
         url: pageUrl, match: `${attr.name}="${attr.value.substring(0, 100)}"`,
         entropyTarget: attr.value,
+        originalMatch: attr.value,
+        detectionMethod: "DOM",
+        isDynamicallyInjected,
         type: "data-attribute", patternName: "Sensitive Data Attribute",
         severity: "medium", confidence: isHighEntropy(attr.value) ? "high" : "medium",
         provider: "DOM Scan",
@@ -320,7 +371,7 @@
   function scanDataAttributes() {
     const all = document.querySelectorAll("*");
     for (const el of all) {
-      scanElementDataAttributes(el);
+      scanElementDataAttributes(el, false);
     }
   }
 
@@ -329,7 +380,7 @@
     while (walker.nextNode()) {
       const text = walker.currentNode.textContent;
       if (text && text.length >= 20) {
-        scanText(text, pageUrl, "html-comment");
+        scanText(text, pageUrl, "html-comment", { isDynamicallyInjected: false });
       }
     }
   }
@@ -355,6 +406,9 @@
           if (sensitive.some((s) => p === s || p.endsWith(`_${s}`) || p.startsWith(`${s}_`)) && value.length >= 8) {
             report({
               url: href, match: `${param}=${value.substring(0, 100)}`,
+              originalMatch: value,
+              detectionMethod: "URL",
+              isDynamicallyInjected: false,
               type: "url-param", patternName: "Sensitive URL Parameter",
               severity: "high", confidence: "high", provider: "URL Scan",
             });
@@ -409,7 +463,10 @@
           if (sensitive.some((s) => kl.includes(s)) || isHighEntropy(value.substring(0, 100))) {
             report({
               url: pageUrl, match: `${label}.${key}=${value.substring(0, 120)}`,
-              entropyTarget: value.substring(0, 120),
+              entropyTarget: value,
+              originalMatch: value,
+              detectionMethod: "storage",
+              isDynamicallyInjected: false,
               type: "web-storage", patternName: `${label} Secret`,
               severity: "high",
               confidence: sensitive.some((s) => kl.includes(s)) ? "high" : "medium",
@@ -417,7 +474,7 @@
               contextMeta: { keyName: `${label}.${key}`, snippet: `${label}["${key}"] = [MATCH]` },
             });
           }
-          scanText(`${key}=${value}`, pageUrl, "web-storage");
+          scanText(`${key}=${value}`, pageUrl, "web-storage", { isDynamicallyInjected: false });
         }
       } catch {}
     }
@@ -436,6 +493,9 @@
           report({
             url: pageUrl, match: `cookie:${name.trim()}=${value.substring(0, 80)}`,
             entropyTarget: value,
+            originalMatch: value,
+            detectionMethod: "storage",
+            isDynamicallyInjected: false,
             type: "cookie", patternName: "Sensitive Cookie",
             severity: "medium", confidence: "medium", provider: "Cookie Scan",
             contextMeta: { keyName: name.trim(), snippet: `document.cookie: ${name.trim()}=[MATCH] (non-HttpOnly)` },
@@ -449,7 +509,7 @@
     if (!data) return;
 
     if (data.rawText) {
-      scanText(data.rawText, data.sourceUrl || pageUrl, data.type);
+      scanText(data.rawText, data.sourceUrl || pageUrl, data.type, { isDynamicallyInjected: false });
       if (!data.match) return;
     }
 
@@ -460,6 +520,9 @@
         url: data.sourceUrl || pageUrl,
         match: data.match,
         entropyTarget: rawGlobalVal,
+        originalMatch: rawGlobalVal,
+        detectionMethod: "runtime",
+        isDynamicallyInjected: false,
         type: data.type,
         patternName: data.patternName || data.type,
         severity: data.severity || "medium",
@@ -511,21 +574,21 @@
         if (node.nodeType !== Node.ELEMENT_NODE) continue;
         if (node.tagName === "SCRIPT") {
           if (node.src) {
-            scanScriptUrl(node.src);
-            scanExternalScriptContent(node.src);
+            scanScriptUrl(node.src, true);
+            scanExternalScriptContent(node.src, true);
           } else if (node.textContent) {
-            scanText(node.textContent, pageUrl, "inline-script");
+            scanText(node.textContent, pageUrl, "inline-script", { isDynamicallyInjected: true });
           }
         }
         const hiddenInputs = node.matches && node.matches('input[type="hidden"]')
           ? [node]
           : (node.querySelectorAll ? Array.from(node.querySelectorAll('input[type="hidden"]')) : []);
         for (const input of hiddenInputs) {
-          scanHiddenInputElement(input);
+          scanHiddenInputElement(input, true);
         }
         const elementsToCheck = node.querySelectorAll ? [node, ...node.querySelectorAll("*")] : [node];
         for (const el of elementsToCheck) {
-          scanElementDataAttributes(el);
+          scanElementDataAttributes(el, true);
         }
       }
     }

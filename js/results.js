@@ -35,10 +35,13 @@ async function init() {
   document.getElementById("exportJsonBtn").addEventListener("click", exportJson);
   document.getElementById("exportCsvBtn").addEventListener("click", exportCsv);
   document.getElementById("exportReportBtn").addEventListener("click", exportMarkdownReport);
+  const exportMlBtn = document.getElementById("exportMlBtn");
+  if (exportMlBtn) exportMlBtn.addEventListener("click", exportMlDataset);
   document.getElementById("exportCfgBtn").addEventListener("click", exportConfig);
   document.getElementById("importCfgBtn").addEventListener("click", () => document.getElementById("importCfgInput").click());
   document.getElementById("importCfgInput").addEventListener("change", importConfig);
   document.getElementById("clearBtn").addEventListener("click", clearAll);
+  await initMlControls();
 
   const searchBox = document.getElementById("searchBox");
   document.addEventListener("keydown", (e) => {
@@ -456,6 +459,25 @@ function buildDetailRow(f) {
   }
   left.appendChild(factorsList);
 
+  if (f.mlPrediction || f.featureValidationError) {
+    const mlInfo = document.createElement("div");
+    mlInfo.className = "detail-meta";
+    mlInfo.style.marginTop = "8px";
+    if (f.featureValidationError) {
+      mlInfo.textContent = `ML features invalid: ${f.featureValidationError}`;
+    } else if (f.mlPrediction.status === "success") {
+      const p = f.mlPrediction;
+      const topProb = p.probabilities && typeof p.probabilities[p.predictedRiskLabel] === "number"
+        ? ` (${Math.round(p.probabilities[p.predictedRiskLabel] * 100)}%)`
+        : "";
+      const heur = f.heuristicRiskLevel ? ` · heuristic: ${f.heuristicRiskLevel}` : "";
+      mlInfo.textContent = `ML [${p.mode}] v${p.modelVersion}: ${p.predictedRiskLabel}${topProb}${heur}`;
+    } else {
+      mlInfo.textContent = `ML [${f.mlPrediction.mode || "shadow"}]: ${f.mlPrediction.status} (${f.mlPrediction.errorCode || "unavailable"}) · heuristic fallback active`;
+    }
+    left.appendChild(mlInfo);
+  }
+
   // Right box: Remediation Guidance
   const right = document.createElement("div");
   right.className = "detail-box";
@@ -717,15 +739,101 @@ function exportMarkdownReport() {
   downloadBlob(blob, `keyfinder-report-${Date.now()}.md`);
 }
 
+function exportMlDataset() {
+  if (typeof KeyFinderMLFeatures === "undefined") {
+    alert("ML feature serializer unavailable.");
+    return;
+  }
+  const records = getFiltered()
+    .map((f) => KeyFinderMLFeatures.serializeForMlExport(f))
+    .filter(Boolean);
+  const payload = {
+    schema_version: KeyFinderMLFeatures.PYTHON_SCHEMA_VERSION,
+    featureSchemaVersion: KeyFinderMLFeatures.FEATURE_SCHEMA_VERSION,
+    exportedAt: new Date().toISOString(),
+    count: records.length,
+    note: "Sanitized feature-only export. heuristic_risk_label is NOT independent ground truth; reviewed_risk_label requires explicit human review.",
+    records,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  downloadBlob(blob, `keyfinder-ml-dataset-${Date.now()}.json`);
+}
+
+async function initMlControls() {
+  const modeSel = document.getElementById("mlModeSelect");
+  const endpointInput = document.getElementById("mlEndpointInput");
+  const saveBtn = document.getElementById("mlSaveBtn");
+  const rerunBtn = document.getElementById("mlRerunBtn");
+  const metaEl = document.getElementById("mlStatusMeta");
+  if (!modeSel || !endpointInput || !saveBtn || !rerunBtn) return;
+
+  const refresh = (settings) => {
+    const s = settings || {};
+    modeSel.value = s.mlMode || "shadow";
+    endpointInput.value = s.mlEndpointUrl || "";
+    if (metaEl) {
+      metaEl.textContent = s.mlEndpointUrl
+        ? `mode: ${s.mlMode || "shadow"} · endpoint configured`
+        : `mode: ${s.mlMode || "shadow"} · no endpoint configured`;
+    }
+  };
+
+  try {
+    const resp = await chrome.runtime.sendMessage({ type: "getSettings" });
+    refresh(resp && resp.settings);
+  } catch {}
+
+  saveBtn.addEventListener("click", async () => {
+    const endpoint = endpointInput.value.trim();
+    let mode = modeSel.value;
+    if (mode === "ml_primary" && !endpoint) {
+      alert("ml_primary cannot be enabled without a configured ML inference endpoint. Falling back to shadow mode.");
+      mode = "shadow";
+    }
+    const resp = await chrome.runtime.sendMessage({
+      type: "updateSettings",
+      patch: { mlMode: mode, mlEndpointUrl: endpoint },
+    });
+    refresh(resp && resp.settings);
+  });
+
+  rerunBtn.addEventListener("click", async () => {
+    rerunBtn.disabled = true;
+    rerunBtn.textContent = "Running...";
+    try {
+      const res = await chrome.runtime.sendMessage({ type: "rerunMlInference" });
+      const fResp = await chrome.runtime.sendMessage({ type: "getFindings" });
+      allFindings = (fResp && fResp.findings) || [];
+      renderStats();
+      renderAnalytics();
+      renderFindings();
+      renderTicker();
+      if (metaEl && res) {
+        metaEl.textContent = `processed ${res.processed || 0} · succeeded ${res.succeeded || 0}`;
+      }
+    } finally {
+      rerunBtn.disabled = false;
+      rerunBtn.textContent = "Run on Stored";
+    }
+  });
+}
+
 async function exportConfig() {
   const [kwResp, setResp] = await Promise.all([
     chrome.runtime.sendMessage({ type: "getKeywords" }),
     chrome.runtime.sendMessage({ type: "getSettings" }),
   ]);
+  const rawSettings = (setResp && setResp.settings) || { paused: false, excludedDomains: [] };
+  const safeSettings = {
+    paused: Boolean(rawSettings.paused),
+    excludedDomains: Array.isArray(rawSettings.excludedDomains) ? rawSettings.excludedDomains : [],
+    mlMode: rawSettings.mlMode || "shadow",
+    mlEndpointUrl: rawSettings.mlEndpointUrl || "",
+  };
   const payload = {
     version: 1,
     keywords: (kwResp && kwResp.keywords) || [],
-    settings: (setResp && setResp.settings) || { paused: false, excludedDomains: [] },
+    settings: safeSettings,
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   downloadBlob(blob, `keyfinder-config-${Date.now()}.json`);

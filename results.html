@@ -33,6 +33,7 @@
           <button id="exportJsonBtn" class="btn btn-secondary" title="Download filtered findings as JSON">&darr; JSON</button>
           <button id="exportCsvBtn" class="btn btn-secondary" title="Download filtered findings as CSV">&darr; CSV</button>
           <button id="exportReportBtn" class="btn btn-secondary" title="Download Markdown security report">&darr; Report</button>
+          <button id="exportMlBtn" class="btn btn-secondary" title="Download sanitized 23-feature ML dataset JSON (no secrets)">&darr; ML Data</button>
           <button id="exportCfgBtn" class="btn btn-secondary" title="Export keywords and scope settings">Export Cfg</button>
           <button id="importCfgBtn" class="btn btn-secondary" title="Import keywords and scope settings">Import Cfg</button>
           <input type="file" id="importCfgInput" accept=".json,application/json" hidden>
@@ -144,16 +145,37 @@
       <span class="titled-meta" id="reconMeta">0 domains</span>
       <div id="reconContainer" style="padding: 12px 14px; font-size: 11px; color: var(--text-dim);">No passive recon data recorded yet.</div>
     </div>
+    <div class="table-shell titled" style="margin-top: 18px;">
+      <span class="titled-label">ml_inference.cfg</span>
+      <span class="titled-meta" id="mlStatusMeta">mode: shadow</span>
+      <div style="padding: 12px 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 11px;">
+        <label class="filter">
+          <span class="filter-label">ml mode</span>
+          <select id="mlModeSelect">
+            <option value="shadow">shadow (audit only)</option>
+            <option value="disabled">disabled</option>
+            <option value="ml_primary">ml_primary (requires endpoint)</option>
+          </select>
+        </label>
+        <label class="filter" style="flex: 1; min-width: 240px;">
+          <span class="filter-label">endpoint</span>
+          <input type="text" id="mlEndpointInput" placeholder="optional local/HTTPS URL, e.g. http://127.0.0.1:8787/predict" autocomplete="off" spellcheck="false" style="width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line-strong); padding: 4px 8px; font-family: inherit; font-size: 11px;">
+        </label>
+        <button id="mlSaveBtn" type="button" class="btn btn-secondary">Save ML Config</button>
+        <button id="mlRerunBtn" type="button" class="btn btn-secondary">Run on Stored</button>
+      </div>
+    </div>
     <footer class="page-footer">
       <span>local storage only</span>
       <span class="footer-sep">·</span>
       <span>5000-finding ring buffer</span>
       <span class="footer-sep">·</span>
-      <span>no network egress</span>
+      <span>no network egress unless ML endpoint configured</span>
     </footer>
   </main>
 
   <script src="js/utils.js"></script>
+  <script src="js/ml-features.js"></script>
   <script src="js/remediation.js"></script>
   <script src="js/results.js"></script>
 </body>

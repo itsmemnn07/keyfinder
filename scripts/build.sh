@@ -14,6 +14,8 @@ SHARED_FILES=(
   js/context.js
   js/interceptor.js
   js/interceptor-loader.js
+  js/ml-features.js
+  js/ml-inference.js
   js/patterns.js
   js/popup.js
   js/recon.js

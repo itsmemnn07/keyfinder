@@ -81,7 +81,12 @@
     }
 
     const severity = raw.severity || "medium";
-    return {
+    const occurrenceCount =
+      typeof raw.occurrenceCount === "number" && raw.occurrenceCount >= 1
+        ? Math.floor(raw.occurrenceCount)
+        : 1;
+
+    const normalized = {
       ...raw,
       schemaVersion: 2,
       url,
@@ -92,13 +97,30 @@
       timestamp: ts,
       firstSeen: typeof raw.firstSeen === "number" ? raw.firstSeen : ts,
       lastSeen: typeof raw.lastSeen === "number" ? raw.lastSeen : ts,
-      occurrenceCount: typeof raw.occurrenceCount === "number" && raw.occurrenceCount >= 1 ? raw.occurrenceCount : 1,
+      occurrenceCount,
       status: raw.status || "open",
       riskScore: typeof raw.riskScore === "number" ? raw.riskScore : null,
       riskLevel: raw.riskLevel || severity,
       riskFactors: Array.isArray(raw.riskFactors) ? raw.riskFactors : [],
       context: raw.context || null,
     };
+
+    // Preserve legacy records lacking ML fields without inventing synthetic features
+    if (raw.mlFeatures && typeof raw.mlFeatures === "object" && !Array.isArray(raw.mlFeatures)) {
+      normalized.mlFeatures = {
+        ...raw.mlFeatures,
+        occurrence_count: occurrenceCount,
+      };
+      if (typeof raw.featureSchemaVersion === "number") {
+        normalized.featureSchemaVersion = raw.featureSchemaVersion;
+      }
+    }
+
+    if (raw.mlPrediction && typeof raw.mlPrediction === "object") {
+      normalized.mlPrediction = raw.mlPrediction;
+    }
+
+    return normalized;
   }
 
   /**
