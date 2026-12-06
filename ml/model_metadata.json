@@ -1,0 +1,145 @@
+{
+  "model_name": "Extra Trees (tuned)",
+  "model_version": "0.1.0-prototype",
+  "estimator": "ExtraTreesClassifier",
+  "schema_version": "keyfinder_ml_feature_schema_v1",
+  "training_timestamp_utc": "2026-12-06T11:30:49+00:00",
+  "random_seed": 42,
+  "target": "risk_label",
+  "target_classes": [
+    "Critical",
+    "High",
+    "Medium",
+    "Low",
+    "Info"
+  ],
+  "estimator_classes_order": [
+    "Critical",
+    "High",
+    "Info",
+    "Low",
+    "Medium"
+  ],
+  "feature_columns_in_order": [
+    "pattern_name",
+    "secret_type",
+    "provider",
+    "detection_method",
+    "entropy",
+    "secret_length",
+    "exposure_surface",
+    "script_origin",
+    "is_dynamically_injected",
+    "environment",
+    "protocol",
+    "has_test_prefix",
+    "has_placeholder_indicator",
+    "is_public_identifier",
+    "has_repeated_pattern",
+    "jwt_algorithm",
+    "jwt_expired",
+    "jwt_has_sensitive_claims",
+    "detection_confidence",
+    "entropy_category",
+    "in_comment",
+    "is_minified",
+    "occurrence_count"
+  ],
+  "feature_groups": {
+    "numeric": [
+      "entropy",
+      "secret_length",
+      "occurrence_count"
+    ],
+    "boolean": [
+      "is_dynamically_injected",
+      "has_test_prefix",
+      "has_placeholder_indicator",
+      "is_public_identifier",
+      "has_repeated_pattern",
+      "in_comment",
+      "is_minified"
+    ],
+    "categorical": [
+      "pattern_name",
+      "secret_type",
+      "provider",
+      "detection_method",
+      "exposure_surface",
+      "script_origin",
+      "environment",
+      "protocol",
+      "jwt_algorithm",
+      "detection_confidence",
+      "entropy_category"
+    ],
+    "jwt_tri_state_flags": [
+      "jwt_expired",
+      "jwt_has_sensitive_claims"
+    ],
+    "optional_at_inference": [
+      "jwt_algorithm",
+      "jwt_expired",
+      "jwt_has_sensitive_claims"
+    ]
+  },
+  "excluded_columns": {
+    "label_reason": "target leakage: embeds the heuristic score that determines the label",
+    "risk_label": "target"
+  },
+  "preprocessing_decisions": [
+    "Stateless cleaning in keyfinder_features.clean_features (whitespace, case for fixed vocabularies, TRUE/FALSE -> 1/0, safe numeric conversion, range validation)",
+    "N/A, unknown and missing are kept distinct: N/A and unknown are categories; missing is imputed",
+    "Numeric: median imputation (+indicator); StandardScaler only for Logistic Regression",
+    "Booleans: most-frequent imputation (+indicator); unknown flag is not forced to False at the cleaning stage",
+    "Categoricals and JWT tri-state flags: constant imputation 'missing' + OneHotEncoder(handle_unknown='ignore'); no category dropped",
+    "No oversampling; class_weight tested as part of the grid",
+    "Omitted optional JWT fields at inference default to 'N/A' (non-JWT) or 'unknown' (JWT), never to False"
+  ],
+  "selected_hyperparameters": {
+    "class_weight": null,
+    "max_depth": null,
+    "max_features": 0.3,
+    "min_samples_leaf": 1
+  },
+  "n_train": 800,
+  "n_test": 200,
+  "n_encoded_features": 105,
+  "cross_validation": {
+    "scheme": "StratifiedKFold(5, shuffle=True)",
+    "scoring": "f1_macro",
+    "best_cv_macro_f1": 0.8441851844507557
+  },
+  "test_metrics_PROTOTYPE_ONLY": {
+    "accuracy": 0.895,
+    "balanced_accuracy": 0.8838,
+    "precision_macro": 0.8902,
+    "recall_macro": 0.8838,
+    "f1_macro": 0.8865,
+    "precision_weighted": 0.8949,
+    "recall_weighted": 0.895,
+    "f1_weighted": 0.8944,
+    "mcc": 0.8624
+  },
+  "dataset_provenance": {
+    "file": "keyfinder_ml_feature_schema_v1_1000_rows.csv",
+    "sha256": "915c7de8d4083deb9ae021119b91b8a5788802659ed69926ba45fcd46fdc4b86",
+    "rows": 1000,
+    "nature": "synthetic/prototype dataset approximating existing heuristic risk logic; labels not independently verified",
+    "raw_data_included_in_artifact": false
+  },
+  "limitations": [
+    "Metrics are prototype/experimental and do not demonstrate real-world KeyFinder accuracy.",
+    "Labels come from a heuristic; the model may only re-learn that heuristic.",
+    "No group/site identifiers: group-aware validation was impossible.",
+    "Not validated for production use."
+  ],
+  "library_versions": {
+    "python": "3.12.3",
+    "numpy": "2.5.4",
+    "pandas": "3.0.6",
+    "scipy": "1.18.1",
+    "scikit-learn": "1.9.1",
+    "joblib": "1.6.0"
+  }
+}

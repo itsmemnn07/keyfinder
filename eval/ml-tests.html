@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>KeyFinder ML Pipeline Unit Tests</title>
+  <style>
+    body { font-family: ui-monospace, monospace; background: #05070c; color: #d6dde8; padding: 24px; max-width: 920px; margin: 0 auto; }
+    h1 { font-size: 16px; margin-bottom: 12px; color: #fff; }
+    .summary { padding: 10px 14px; border: 1px solid #1a2233; background: #090d14; margin-bottom: 16px; }
+    .pass { color: #3ddc97; }
+    .fail { color: #ff5c5c; }
+    ul { list-style: none; padding: 0; }
+    li { padding: 6px 10px; border-bottom: 1px solid #1a2233; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>KeyFinder — ML Features, Export, Storage &amp; Inference Unit Tests</h1>
+  <div id="summary" class="summary">Running...</div>
+  <ul id="results"></ul>
+
+  <script>
+    // Provide a lightweight chrome.* mock so background.js persistence tests also run in browser test mode
+    (function () {
+      const store = {};
+      window.chrome = {
+        storage: {
+          local: {
+            get: async (k) => (k ? { [k]: store[k] } : { ...store }),
+            set: async (patch) => Object.assign(store, patch),
+          },
+        },
+        action: { setBadgeText: () => {}, setBadgeBackgroundColor: () => {} },
+        tabs: { onUpdated: { addListener: () => {} }, onRemoved: { addListener: () => {} } },
+        runtime: { onInstalled: { addListener: () => {} }, onMessage: { addListener: () => {} } },
+      };
+    })();
+  </script>
+  <script src="../js/utils.js"></script>
+  <script src="../js/context.js"></script>
+  <script src="../js/risk.js"></script>
+  <script src="../js/ml-features.js"></script>
+  <script src="../js/ml-inference.js"></script>
+  <script src="../js/background.js"></script>
+  <script src="./ml-tests.js"></script>
+  <script>
+    (async function () {
+      const resultsEl = document.getElementById("results");
+      const summaryEl = document.getElementById("summary");
+      const res = await window.KeyFinderMlTests.runMlTests({
+        Utils: window.KeyFinderUtils,
+        Context: window.KeyFinderContext,
+        Risk: window.KeyFinderRisk,
+        MLFeatures: window.KeyFinderMLFeatures,
+        MLInference: window.KeyFinderMLInference,
+        Background: window.KeyFinderBackground,
+      });
+
+      let passed = 0;
+      let failed = 0;
+      for (const r of res) {
+        const li = document.createElement("li");
+        if (r.ok) {
+          passed++;
+          li.className = "pass";
+          li.textContent = "PASS: " + r.name;
+        } else {
+          failed++;
+          li.className = "fail";
+          li.textContent = "FAIL: " + r.name + (r.detail ? " -> " + r.detail : "");
+        }
+        resultsEl.appendChild(li);
+      }
+
+      summaryEl.textContent = `${passed} passed, ${failed} failed`;
+      summaryEl.className = "summary " + (failed === 0 ? "pass" : "fail");
+    })();
+  </script>
+</body>
+</html>
